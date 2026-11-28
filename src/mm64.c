@@ -136,11 +136,9 @@ static addr_t *walk(struct mm_struct *mm, addr_t pgn, int create) {
 
             if (!create)
                 return NULL;
-                
             next = calloc(MM64_ENTRIES, sizeof(addr_t));
             if (next == NULL)
                 return NULL;
-            
             *entry = (addr_t)(uintptr_t)next;
             mm64_stat_table_alloc(lv + 1);
             remember_first(mm, lv + 1, next);
@@ -163,6 +161,44 @@ static void set_fpn_bits(addr_t *pte, addr_t fpn) {
     SETVAL(*pte, fpn, PAGING_PTE_FPN_MASK, PAGING_PTE_FPN_LOBIT);
 }
 
+int mm64_map_kernel_range(addr_t *root, addr_t addr,
+                          addr_t first_fpn, addr_t page_count)
+{
+    const addr_t va_limit = (addr_t)1 << MM64_VA_BITS;
+    const addr_t max_fpn = PAGING_PTE_FPN_MASK >> PAGING_PTE_FPN_LOBIT;
+
+    if (root == NULL || !mm64_is_canonical(addr) ||
+        !mm64_is_kernel_addr(addr) ||
+        addr % PAGING64_PAGESZ != 0 || page_count == 0 ||
+        page_count > (va_limit - addr) / PAGING64_PAGESZ ||
+        first_fpn > max_fpn || page_count - 1 > max_fpn - first_fpn)
+        return -1;
+
+    struct mm_struct space = { .pgd = root };
+    addr_t first_pgn = addr >> PAGING64_ADDR_PT_SHIFT;
+    addr_t mapped = 0;
+
+    pthread_mutex_lock(&pt_lock);
+    for (; mapped < page_count; mapped++) {
+        addr_t *pte = walk(&space, first_pgn + mapped, 1);
+        if (pte == NULL || *pte != 0)
+            break;
+        set_fpn_bits(pte, first_fpn + mapped);
+    }
+
+    if (mapped != page_count) {
+        while (mapped > 0) {
+            mapped--;
+            addr_t *pte = walk(&space, first_pgn + mapped, 0);
+            *pte = 0;
+        }
+        pthread_mutex_unlock(&pt_lock);
+        return -1;
+    }
+
+    pthread_mutex_unlock(&pt_lock);
+    return 0;
+}
 /*
  * pte_set_swap - Set PTE entry for swapped page
  * @caller : the process owning the page (its mm holds the page table)
@@ -171,7 +207,7 @@ static void set_fpn_bits(addr_t *pte, addr_t fpn) {
  * @swpoff : frame number inside the swap device
  */
 int pte_set_swap(struct pcb_t *caller, addr_t pgn, int swptyp, addr_t swpoff) {
-    addr_t *pte;  
+    addr_t *pte;
 
     if (caller == NULL)
         return -1;
@@ -252,7 +288,6 @@ int pte_set_entry(struct mm_struct *mm, addr_t pgn, uint64_t pte_val, struct pcb
 
     pthread_mutex_lock(&pt_lock);
     pte = walk(mm, pgn, 1);
-    
     if (pte != NULL)
         *pte = (addr_t)pte_val;
 
@@ -319,7 +354,6 @@ addr_t vmap_page_range(
 
         if (pte == NULL || fpit->fpn > (addr_t)PAGING_PTE_FPN_MASK)
             break;
-        
         set_fpn_bits(pte, fpit->fpn);
         // Tracking for page replacement (FIFO): enqueue the new usage page
         enlist_pgn_node(&caller->mm->fifo_pgn, pgn + pgit);
@@ -356,7 +390,6 @@ static int get_frame(struct pcb_t *caller, addr_t *fpn) {
     // RAM is full: swap a victim out
     if (find_victim_page(caller->mm, &vicpgn) < 0)
         return -1;
-    
     vicpte = pte_get_entry(caller->mm, vicpgn, caller);
 
     if (!PAGING_PAGE_PRESENT(vicpte))
@@ -584,13 +617,11 @@ int print_list_fp(struct framephy_struct *ifp) {
         return -1;
     }
     printf("\n");
-    
     while (fp != NULL)     {
         printf("fp[" FORMAT_ADDR "]\n", fp->fpn);
         fp = fp->fp_next;
     }
     printf("\n");
-    
     return 0;
 }
 
@@ -603,7 +634,6 @@ int print_list_rg(struct vm_rg_struct *irg) {
         return -1;
     }
     printf("\n");
-    
     while (rg != NULL) {
         printf("rg[" FORMAT_ADDR "->"  FORMAT_ADDR "]\n", rg->rg_start, rg->rg_end);
         rg = rg->rg_next;
@@ -622,7 +652,6 @@ int print_list_vma(struct vm_area_struct *ivma) {
         return -1;
     }
     printf("\n");
-    
     while (vma != NULL) {
         printf("va[" FORMAT_ADDR "->" FORMAT_ADDR "]\n", vma->vm_start, vma->vm_end);
         vma = vma->vm_next;

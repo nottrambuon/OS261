@@ -59,7 +59,7 @@ extern "C" {
 #define PAGING64_ADDR_PGD(addr)   (((addr)&PAGING64_ADDR_PGD_MASK)>>PAGING64_ADDR_PGD_LOBIT)
 
 // -----------------------
-// 5-level table geometry                                            
+// 5-level table geometry
 // -----------------------
 #define MM64_LEVELS      5                       // PGD,P4D,PUD,PMD,PT
 #define MM64_ENTRIES     512                     // 2^9 entries/table
@@ -67,7 +67,7 @@ extern "C" {
 #define MM64_VA_BITS     PAGING64_CPU_BUS_WIDTH  // 57
 
 // --------------------------------------
-// Canonical address + user/kernel split 
+// Canonical address + user/kernel split
 // --------------------------------------
 #ifndef KERNEL_BASE_ADDR
 #define KERNEL_BASE_ADDR (1ULL << 56)
@@ -82,7 +82,7 @@ static inline int mm64_is_kernel_addr(addr_t addr) {
 }
 
 // ---------------------------------------------------------
-// macOS-style layout: one window per allocation size class 
+// macOS-style layout: one window per allocation size class
 // ---------------------------------------------------------
 #define MM64_SMALL_MAX   (8ULL * 1024)
 #define MM64_MEDIUM_MAX  (1ULL * 1024 * 1024)
@@ -105,7 +105,7 @@ static inline int mm64_region_class(addr_t size) {
 }
 
 // -----------------------------------------------------------------
-// Translation (shared by CPU/MMU path and by the DMA co-processor) 
+// Translation (shared by CPU/MMU path and by the DMA co-processor)
 // -----------------------------------------------------------------
 /*
  * mm64_translate - virtual address -> physical address in RAM.
@@ -114,9 +114,10 @@ static inline int mm64_region_class(addr_t size) {
  *         -2 : page is swapped out (caller must swap it in, then retry)
  */
 int mm64_translate(struct mm_struct *mm, addr_t va, addr_t *pa);
-
+int mm64_map_kernel_range(addr_t *root, addr_t addr,
+                          addr_t first_fpn, addr_t page_count);
 // --------------------------
-// Statistics (mm64_stats.c) 
+// Statistics (mm64_stats.c)
 // --------------------------
 void mm64_stat_walk(void);                 // one page-table walk started
 void mm64_stat_entry_read(void);           // one table entry read
