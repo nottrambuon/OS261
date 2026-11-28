@@ -195,7 +195,7 @@ int __alloc(struct pcb_t *caller, int vmaid, int rgid, addr_t size, addr_t *allo
   regs.a2 = (arg_t)vmaid;
   regs.a3 = (arg_t)inc_sz;
 
-  if (_syscall(caller->krnl, caller->pid, 17, &regs) < 0)
+  if (_syscall(caller->krnl, caller->pid, 17, &(regs)) < 0)
   {
     pthread_mutex_unlock(&mmvm_lock);
     return -1;
@@ -341,7 +341,7 @@ int pg_getpage(struct mm_struct *mm, int pgn, int *fpn, struct pcb_t *caller)
       regs.a1 = SYSMEM_SWP_OP;
       regs.a2 = vicfpn;
       regs.a3 = swpfpn;
-      if (_syscall(caller->krnl, caller->pid, 17, &regs) < 0)
+      if (_syscall(caller->krnl, caller->pid, 17, &(regs)) < 0)
       {
         MEMPHY_put_freefp(caller->krnl->active_mswp, swpfpn);
         return -1;
@@ -396,7 +396,7 @@ int pg_getval(struct mm_struct *mm, int addr, BYTE *data, struct pcb_t *caller)
   regs.a2 = phyaddr;
   regs.a3 = 0;
 
-  if (_syscall(caller->krnl, caller->pid, 17, &regs) < 0)
+  if (_syscall(caller->krnl, caller->pid, 17, &(regs)) < 0)
     return -1;
 
   *data = (BYTE)regs.a3;
@@ -424,7 +424,7 @@ int pg_setval(struct mm_struct *mm, int addr, BYTE value, struct pcb_t *caller)
   regs.a2 = phyaddr;
   regs.a3 = (arg_t)(uint8_t)value;
 
-  if (_syscall(caller->krnl, caller->pid, 17, &regs) < 0)
+  if (_syscall(caller->krnl, caller->pid, 17, &(regs)) < 0)
     return -1;
 
   return 0;
@@ -678,28 +678,36 @@ addr_t __kmalloc(struct pcb_t *caller, int vmaid, int rgid, addr_t size, addr_t 
 #ifdef MM64
 static int resolve_copy_range(const struct pcb_t *caller, uint32_t id,
                               addr_t offset, addr_t size, int kernel,
-                              const addr_t **root, addr_t *addr)
+                              addr_t **root, addr_t *addr)
 {
   const struct vm_rg_struct *region;
+
   if (kernel) {
     if (id >= sizeof(caller->kernel_regions) / sizeof(caller->kernel_regions[0]))
       return -1;
+
     region = &caller->kernel_regions[id];
     *root = caller->krnl->krnl_pgd;
-    if (region->rg_start < PAGING64_KERNEL_BASE ||
-        region->rg_end > PAGING64_ADDR_LIMIT)
-      return -1;
   } else {
     if (caller->mm == NULL || id >= PAGING_MAX_SYMTBL_SZ)
       return -1;
+
     region = &caller->mm->symrgtbl[id];
     *root = caller->mm->pgd;
-    if (region->rg_end > PAGING64_KERNEL_BASE)
-      return -1;
   }
 
   if (*root == NULL || region->rg_start >= region->rg_end)
     return -1;
+
+  if (kernel) {
+    if (!mm64_is_kernel_addr(region->rg_start) ||
+        !mm64_is_canonical(region->rg_end - 1))
+      return -1;
+  } else {
+    if (region->rg_end > (addr_t)KERNEL_BASE_ADDR)
+      return -1;
+  }
+
   addr_t length = region->rg_end - region->rg_start;
   if (offset > length || size > length - offset)
     return -1;
@@ -709,14 +717,15 @@ static int resolve_copy_range(const struct pcb_t *caller, uint32_t id,
 }
 
 static int copy_ram_address(const struct memphy_struct *ram,
-                            const addr_t *root, addr_t addr, addr_t *physical)
+                            addr_t *root, addr_t addr, addr_t *physical)
 {
-  addr_t frame;
-  if (mm64_resolve_frame(root, addr, &frame) != 0 ||
-      frame >= ram->maxsz / PAGING64_PAGESZ)
+  struct mm_struct space = { .pgd = root };
+  addr_t pa;
+
+  if (mm64_translate(&space, addr, &pa) != 0 || pa >= ram->maxsz)
     return -1;
 
-  *physical = frame * PAGING64_PAGESZ + addr % PAGING64_PAGESZ;
+  *physical = pa;
   return 0;
 }
 #endif
@@ -735,8 +744,8 @@ static int copy_between_spaces(struct pcb_t *caller, uint32_t source,
   if (ram->storage == NULL || !ram->rdmflg)
     return -1;
 
-  const addr_t *source_root;
-  const addr_t *destination_root;
+   addr_t *source_root;
+   addr_t *destination_root;
   addr_t source_addr;
   addr_t destination_addr;
   int status = -1;
@@ -808,7 +817,7 @@ static int access_region_byte(struct pcb_t *caller, uint32_t id,
   if (ram == NULL || ram->storage == NULL || !ram->rdmflg)
     return -1;
 
-  const addr_t *root;
+  addr_t *root;
   addr_t addr;
   addr_t physical;
   int status = -1;

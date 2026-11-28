@@ -149,8 +149,8 @@ static void * ld_routine(void * args) {
 	int i = 0;
   /* TODO init kernel page table directory */
 #ifdef MM64
-	os.krnl_pgd = calloc(PAGING64_TABLE_ENTRIES, sizeof(*os.krnl_pgd));
-   os.kernel_next_va = PAGING64_KERNEL_BASE;
+	os.krnl_pgd = calloc(MM64_ENTRIES, sizeof(*os.krnl_pgd));
+   os.kernel_next_va = KERNEL_BASE_ADDR;
 	os.krnl_p4d = NULL;
 	os.krnl_pud = NULL;
 	os.krnl_pmd = NULL;
