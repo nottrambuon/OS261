@@ -84,6 +84,8 @@ int run(struct pcb_t *proc)
 	 * so the instruction is retried when the process runs again. */
 	if (ins.opcode != CALC && dma_pending_count(proc) > 0)
 		return RUN_BLOCKED_DMA;
+	if (ins.opcode != CALC)
+		proc->dma_wait_noted = 0;	/* the DMA wait (if any) is over */
 
 	proc->pc++;
 	int stat = 1;
@@ -135,6 +137,16 @@ switch (ins.opcode)
 		stat = libread(proc, ins.arg_0, ins.arg_1, &value);
 		if (stat == 0)
 			proc->regs[ins.arg_2] = value;
+#ifdef IODUMP
+		if (stat == 0)
+			printf("\tPID %d: read region %lu offset %lu -> %u\n",
+			       proc->pid, (unsigned long)ins.arg_0,
+			       (unsigned long)ins.arg_1, value);
+		else
+			printf("\tPID %d: read region %lu offset %lu failed\n",
+			       proc->pid, (unsigned long)ins.arg_0,
+			       (unsigned long)ins.arg_1);
+#endif
 		break;
 	}
 #elif defined(MM_PAGING)
@@ -152,6 +164,12 @@ switch (ins.opcode)
 			break;
 		}
 		stat = libwrite(proc, ins.arg_0, ins.arg_1, ins.arg_2);
+#ifdef IODUMP
+		printf("\tPID %d: write %u to region %lu offset %lu %s\n",
+		       proc->pid, (unsigned)(uint8_t)ins.arg_0,
+		       (unsigned long)ins.arg_1, (unsigned long)ins.arg_2,
+		       stat == 0 ? "ok" : "failed");
+#endif
 #elif defined(MM_PAGING)
 		stat = libwrite(proc, ins.arg_0, ins.arg_1, ins.arg_2);
 #else

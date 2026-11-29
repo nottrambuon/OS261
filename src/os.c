@@ -88,8 +88,11 @@ static void * cpu_routine(void * args) {
 			  dma_pending_count(proc) > 0) {
 			/* Finished, but its DMA transfers are still in flight:
 			 * wait for the DMA IRQ before the PCB can be freed */
-			printf("\tCPU %d: Process %2d waits for DMA IRQ before exit\n",
-				id, proc->pid);
+			if (!proc->dma_wait_noted) {
+				printf("\tCPU %d: Process %2d waits for DMA IRQ before exit\n",
+					id, proc->pid);
+				proc->dma_wait_noted = 1;
+			}
 			next_slot(timer_id);
 			continue;
 		}else if (proc->pc == proc->code->size) {
@@ -128,8 +131,11 @@ static void * cpu_routine(void * args) {
 		if (run(proc) == RUN_BLOCKED_DMA) {
 			/* The instruction needs memory that a pending DMA
 			 * transfer still owns: give the CPU to another process */
-			printf("\tCPU %d: Process %2d blocked until DMA IRQ\n",
-				id, proc->pid);
+			if (!proc->dma_wait_noted) {
+				printf("\tCPU %d: Process %2d blocked until DMA IRQ\n",
+					id, proc->pid);
+				proc->dma_wait_noted = 1;
+			}
 			time_left = 1;
 		}
 		time_left--;

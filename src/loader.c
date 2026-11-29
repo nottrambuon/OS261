@@ -57,6 +57,7 @@ struct pcb_t * load(const char * path) {
 	proc->bp = PAGE_SIZE;
 	proc->pc = 0;
 	proc->dma_pending = 0;
+	proc->dma_wait_noted = 0;
 
 	/* Read process code from file */
 	FILE * file;

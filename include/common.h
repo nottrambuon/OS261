@@ -122,6 +122,7 @@ struct pcb_t
 	struct page_table_t *page_table; // Page table
 	uint32_t bp;			 // Break pointer
 	int dma_pending;		 // DMA chunks queued but not completed (atomic)
+	int dma_wait_noted;		 // the current DMA wait was already logged
 };
 
 /* Kernel structure */

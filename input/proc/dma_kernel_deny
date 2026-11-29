@@ -1,0 +1,8 @@
+0 7
+alloc 64 0
+alloc 64 1
+kmalloc 64 2
+write 99 0 0
+copy_from_user 0 2 0 1
+dma_memcpy 2 1 0 1
+read 1 0 3
