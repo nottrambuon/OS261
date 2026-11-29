@@ -97,6 +97,12 @@ switch (ins.opcode)
 	case ALLOC:
 #ifdef MM_PAGING
 		stat = liballoc(proc, ins.arg_0, ins.arg_1);
+#if defined(IODUMP) && defined(MM64)
+		printf("\tPID %d: alloc %lu bytes -> region %lu %s\n", proc->pid,
+		       (unsigned long)ins.arg_0, (unsigned long)ins.arg_1,
+		       stat == 0 ? "ok" : "failed");
+		libmem_dump_dataseg(proc);
+#endif
 #else
 		stat = alloc(proc, ins.arg_0, ins.arg_1);
 #endif
@@ -140,6 +146,11 @@ switch (ins.opcode)
 	case FREE:
 #ifdef MM_PAGING
 		stat = libfree(proc, ins.arg_0);
+#if defined(IODUMP) && defined(MM64)
+		printf("\tPID %d: free region %lu %s\n", proc->pid,
+		       (unsigned long)ins.arg_0, stat == 0 ? "ok" : "failed");
+		libmem_dump_dataseg(proc);
+#endif
 #else
 		stat = free_data(proc, ins.arg_0);
 #endif
