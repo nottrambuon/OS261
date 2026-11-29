@@ -1,0 +1,10 @@
+0 9
+alloc 5000 0
+alloc 5000 1
+kmalloc 5000 2
+write 42 0 4096
+copy_from_user 0 2 4096 1
+copy_to_user 2 1 4096 1
+read 1 4096 3
+read 2 4096 3
+write 7 2 0
