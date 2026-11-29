@@ -169,12 +169,18 @@ int inc_vma_limit(struct pcb_t *caller, int vmaid, addr_t inc_sz)
 
   /* TODO: Obtain the new vm area based on vmaid */
   addr_t old_end = cur_vma->vm_end;
+  addr_t old_sbrk = cur_vma->sbrk;
   cur_vma->vm_end = area->rg_end;
   cur_vma->sbrk = area->rg_end;
 
   struct vm_rg_struct ret_rg = {0};
-  if (vm_map_ram(caller, area->rg_start, area->rg_end, old_end, incnumpage, &ret_rg) < 0)
+  /* vm_map_ram() returns addr_t (unsigned): "< 0" would never be true and
+   * a failed mapping would be reported as a successful allocation */
+  if (vm_map_ram(caller, area->rg_start, area->rg_end, old_end, incnumpage, &ret_rg) != 0)
   {
+    /* Roll the limits back so the area never covers unmapped pages */
+    cur_vma->vm_end = old_end;
+    cur_vma->sbrk = old_sbrk;
     free(area);
     return -1;
   }

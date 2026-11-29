@@ -1,0 +1,3 @@
+20 2
+syscall 17 2 0 4096
+syscall 0

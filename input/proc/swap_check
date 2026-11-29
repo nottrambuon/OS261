@@ -1,0 +1,8 @@
+0 7
+alloc 100 0
+write 42 0 0
+alloc 5000 1
+alloc 4096 2
+write 7 2 5
+read 0 0 3
+read 2 5 3

@@ -42,16 +42,27 @@ extern "C" {
 #include "mm64.h"
 }
 
-// Mutex protecting shared DMA hardware channel across multiple CPUs
+// Mutex protecting the DMA request queue shared by CPUs and the DMA worker.
+// It is held only for short queue operations, never while the RTL runs,
+// so a CPU submitting a request is not blocked by a transfer in progress.
 static pthread_mutex_t dma_channel_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t dma_queue_cond = PTHREAD_COND_INITIALIZER;
+// Serializes use of the single RTL DMA model (worker thread / do_dma)
+static pthread_mutex_t dma_rtl_lock = PTHREAD_MUTEX_INITIALIZER;
 
 struct dma_req_t {
     uint32_t pid;
     uint64_t src_pa;
     uint64_t dst_pa;
     uint64_t length;
+    int *pending;      // &pcb->dma_pending, decremented by the completion IRQ
 };
+
+extern "C" int dma_pending_count(struct pcb_t *proc) {
+    if (proc == NULL)
+        return 0;
+    return __atomic_load_n(&proc->dma_pending, __ATOMIC_ACQUIRE);
+}
 
 static std::queue<dma_req_t> g_dma_queue;
 static bool g_dma_running = false;
@@ -69,23 +80,14 @@ static int resolve_dma_region(struct pcb_t *caller, uint32_t reg_id,
     if (caller == NULL || caller->krnl == NULL)
         return -1;
 
-    // Check kernel region first (if allocated via kmalloc into kernel_regions)
-    uint32_t max_kreg = sizeof(caller->kernel_regions) / sizeof(caller->kernel_regions[0]);
-    if (reg_id < max_kreg && caller->kernel_regions[reg_id].rg_start != 0 &&
-        caller->kernel_regions[reg_id].rg_start < caller->kernel_regions[reg_id].rg_end) {
-        const struct vm_rg_struct *kreg = &caller->kernel_regions[reg_id];
-        addr_t total_len = kreg->rg_end - kreg->rg_start;
-        if ((addr_t)offset > total_len || (addr_t)length > total_len - (addr_t)offset)
-            return -1;
-        *out_root = caller->krnl->krnl_pgd;
-        *out_va = kreg->rg_start + (addr_t)offset;
-        return (*out_root != NULL) ? 0 : -1;
-    }
-
+    // dma_memcpy is issued by a user program: only user regions (symrgtbl)
+    // may be named. Kernel regions are reached through copy_from_user /
+    // copy_to_user, never directly, so DMA cannot bypass the user/kernel split.
     // Otherwise check user symbol region table (symrgtbl)
     if (caller->mm != NULL && reg_id < PAGING_MAX_SYMTBL_SZ) {
         const struct vm_rg_struct *ureg = &caller->mm->symrgtbl[reg_id];
-        if (ureg->rg_start >= ureg->rg_end)
+        if (ureg->rg_start >= ureg->rg_end ||
+            ureg->rg_end > (addr_t)KERNEL_BASE_ADDR)
             return -1;
         addr_t total_len = ureg->rg_end - ureg->rg_start;
         if ((addr_t)offset > total_len || (addr_t)length > total_len - (addr_t)offset)
@@ -103,19 +105,24 @@ static int resolve_dma_region(struct pcb_t *caller, uint32_t reg_id,
 /*
  * Helper: Translate virtual address to physical bus address using TV4's mm64_translate
  */
-static int translate_va_to_bus_pa(addr_t *pgd_root, addr_t va, uint64_t *out_pa) {
-#ifdef MM64
+static int translate_va_to_bus_pa(struct pcb_t *caller, addr_t *pgd_root, addr_t va,
+                                  uint64_t *out_pa, int allow_fault) {
+#if defined(MM64) && DMA_MAIN == 0   /* the standalone testbench has no MMU */
     struct mm_struct tmp_mm;
     memset(&tmp_mm, 0, sizeof(tmp_mm));
     tmp_mm.pgd = pgd_root;
     addr_t pa = 0;
-    int rc = mm64_translate(&tmp_mm, va, &pa);
+    int rc;
+    if (allow_fault && caller != NULL && caller->mm != NULL && pgd_root == caller->mm->pgd)
+        rc = mm64_translate_user(caller, va, &pa);   // swap the page in if needed
+    else
+        rc = mm64_translate(&tmp_mm, va, &pa);
     if (rc != 0)
         return rc;
     *out_pa = (uint64_t)pa;
     return 0;
 #else
-    (void)pgd_root; (void)va; (void)out_pa;
+    (void)caller; (void)pgd_root; (void)va; (void)out_pa; (void)allow_fault;
     return -1;
 #endif
 }
@@ -200,9 +207,9 @@ int dpi_dma_copy(struct pcb_t *caller, uint64_t src_offset, uint64_t dst_offset,
  * do_dma - synchronous entry point for executing a single physical DMA transfer
  */
 extern "C" int do_dma(struct pcb_t *caller, uint64_t source, uint64_t destination, uint64_t length) {
-    pthread_mutex_lock(&dma_channel_lock);
+    pthread_mutex_lock(&dma_rtl_lock);
     int rc = dpi_dma_copy(caller, source, destination, length);
-    pthread_mutex_unlock(&dma_channel_lock);
+    pthread_mutex_unlock(&dma_rtl_lock);
     return rc;
 }
 
@@ -224,6 +231,9 @@ static void *dma_worker_loop(void *arg) {
         }
         dma_req_t req = g_dma_queue.front();
         g_dma_queue.pop();
+        // Release the queue before driving the hardware: CPUs can keep
+        // submitting requests while this transfer runs
+        pthread_mutex_unlock(&dma_channel_lock);
 
         printf("\t[DMA Co-Processor] Processing async transfer for PID %u: src_pa=0x%llx -> dst_pa=0x%llx (%llu bytes)\n",
                req.pid,
@@ -232,11 +242,20 @@ static void *dma_worker_loop(void *arg) {
                (unsigned long long)req.length);
         fflush(stdout);
 
+        pthread_mutex_lock(&dma_rtl_lock);
         int rc = dpi_dma_copy(NULL, req.src_pa, req.dst_pa, req.length);
+        pthread_mutex_unlock(&dma_rtl_lock);
         if (rc != 0) {
             printf("\t[DMA Co-Processor] Transfer failed for PID %u (rc=%d)\n", req.pid, rc);
         }
-        pthread_mutex_unlock(&dma_channel_lock);
+
+        // Completion IRQ handling: the transfer is over (done or failed),
+        // release the process waiting on it
+        if (req.pending != NULL) {
+            int left = __atomic_sub_fetch(req.pending, 1, __ATOMIC_ACQ_REL);
+            printf("\t[DMA IRQ] PID %u chunk done, %d chunk(s) still pending\n", req.pid, left);
+            fflush(stdout);
+        }
     }
     return NULL;
 }
@@ -322,8 +341,8 @@ extern "C" int dma_enqueue_request(struct pcb_t *caller, uint32_t src_reg,
 
         uint64_t src_pa = 0;
         uint64_t dst_pa = 0;
-        if (translate_va_to_bus_pa(src_root, cur_src_va, &src_pa) != 0 ||
-            translate_va_to_bus_pa(dst_root, cur_dst_va, &dst_pa) != 0) {
+        if (translate_va_to_bus_pa(caller, src_root, cur_src_va, &src_pa, 1) != 0 ||
+            translate_va_to_bus_pa(caller, dst_root, cur_dst_va, &dst_pa, 1) != 0) {
             printf("\t[DMA ERROR] PID %u: page translation failed at offset %u\n",
                    caller->pid, offset + done);
             return -1;
@@ -339,13 +358,37 @@ extern "C" int dma_enqueue_request(struct pcb_t *caller, uint32_t src_reg,
         item.src_pa = src_pa;
         item.dst_pa = dst_pa;
         item.length = (uint64_t)chunk;
+        item.pending = &caller->dma_pending;
         local_chunks.push(item);
 
         done += (uint32_t)chunk;
     }
 
+    // Swapping a later page in may have evicted an earlier one: every chunk
+    // must still map to the frame recorded above (no fault allowed now).
+    // While the transfer is pending the process cannot run memory
+    // instructions, so these frames stay pinned until the IRQ.
+    {
+        std::queue<dma_req_t> check = local_chunks;
+        uint32_t off = 0;
+        while (!check.empty()) {
+            dma_req_t c = check.front();
+            check.pop();
+            uint64_t spa = 0, dpa = 0;
+            if (translate_va_to_bus_pa(caller, src_root, src_va + off, &spa, 0) != 0 ||
+                translate_va_to_bus_pa(caller, dst_root, dst_va + off, &dpa, 0) != 0 ||
+                spa != c.src_pa || dpa != c.dst_pa) {
+                printf("\t[DMA ERROR] PID %u: not enough RAM to keep all DMA pages resident\n",
+                       caller->pid);
+                return -1;
+            }
+            off += (uint32_t)c.length;
+        }
+    }
+
     // Enqueue all translated physical descriptors into the shared DMA channel
     pthread_mutex_lock(&dma_channel_lock);
+    __atomic_add_fetch(&caller->dma_pending, (int)local_chunks.size(), __ATOMIC_ACQ_REL);
     while (!local_chunks.empty()) {
         g_dma_queue.push(local_chunks.front());
         local_chunks.pop();

@@ -30,8 +30,14 @@ int __sys_memmap(struct krnl_t *krnl, uint32_t pid, struct sc_regs *regs)
       return -1;
 
    struct pcb_t *caller = find_running_proc_by_pid(krnl, pid);
-   if (caller == NULL)
+   if (caller == NULL) {
+      printf("[memmap] received pid=%u, no running process with this pid\n", pid);
       return -1;
+   }
+   /* Raw frame I/O (IO_READ/IO_WRITE) is called per byte: keep it quiet */
+   if (regs->a1 != SYSMEM_IO_READ && regs->a1 != SYSMEM_IO_WRITE)
+      printf("[memmap] received pid=%u, matched pid=%u, op=%lu\n",
+             pid, caller->pid, (unsigned long)regs->a1);
 
    BYTE value;
    switch (regs->a1) {

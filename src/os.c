@@ -75,9 +75,26 @@ static void * cpu_routine(void * args) {
 		 	* ready queue */
 			proc = get_proc();
 			if (proc == NULL) {
-                           next_slot(timer_id);
-                           continue; /* First load failed. skip dummy load */
-                        }
+				/* Re-check [done] here too: otherwise an idle CPU
+				 * that missed the loader's last slot spins forever */
+				if (done) {
+					printf("\tCPU %d stopped\n", id);
+					break;
+				}
+				next_slot(timer_id);
+				continue; /* First load failed. skip dummy load */
+			}
+		}else if (proc->pc == proc->code->size &&
+			  dma_pending_count(proc) > 0) {
+			/* Finished, but its DMA transfers are still in flight:
+			 * wait for the DMA IRQ before the PCB can be freed */
+			if (!proc->dma_wait_noted) {
+				printf("\tCPU %d: Process %2d waits for DMA IRQ before exit\n",
+					id, proc->pid);
+				proc->dma_wait_noted = 1;
+			}
+			next_slot(timer_id);
+			continue;
 		}else if (proc->pc == proc->code->size) {
 			/* The porcess has finish it job */
 			printf("\tCPU %d: Processed %2d has finished\n",
@@ -111,7 +128,16 @@ static void * cpu_routine(void * args) {
 		}
 		
 		/* Run current process */
-		run(proc);
+		if (run(proc) == RUN_BLOCKED_DMA) {
+			/* The instruction needs memory that a pending DMA
+			 * transfer still owns: give the CPU to another process */
+			if (!proc->dma_wait_noted) {
+				printf("\tCPU %d: Process %2d blocked until DMA IRQ\n",
+					id, proc->pid);
+				proc->dma_wait_noted = 1;
+			}
+			time_left = 1;
+		}
 		time_left--;
 		next_slot(timer_id);
 	}
@@ -204,26 +230,37 @@ static void read_config(const char * path) {
 		malloc(sizeof(unsigned long) * num_processes);
 #ifdef MM_PAGING
 	int sit;
-#ifdef MM_FIXED_MEMSZ
-	/* We provide here a back compatible with legacy OS simulatiom config file
-         * In which, it have no addition config line for Mema, keep only one line
-	 * for legacy info 
-         *  [time slice] [N = Number of CPU] [M = Number of Processes to be run]
-         */
-        memramsz  =  0x100000000;
-        memswpsz[0] = 0x1000000;
-	for(sit = 1; sit < PAGING_MAX_MMSWP; sit++)
+	/* Default sizes, used by legacy config files that have no memory line
+	 * (sched, sched_0, ...). 16 MiB RAM = 4096 frames of 4 KiB, which fits
+	 * the 13-bit FPN field and the int maxsz of memphy_struct. */
+	memramsz = 0x1000000;
+	memswpsz[0] = 0x1000000;
+	for (sit = 1; sit < PAGING_MAX_MMSWP; sit++)
 		memswpsz[sit] = 0;
-#else
+#ifndef MM_FIXED_MEMSZ
 	/* Read input config of memory size: MEMRAM and upto 4 MEMSWP (mem swap)
 	 * Format: (size=0 result non-used memswap, must have RAM and at least 1 SWAP)
 	 *        MEM_RAM_SZ MEM_SWP0_SZ MEM_SWP1_SZ MEM_SWP2_SZ MEM_SWP3_SZ
-	*/
-	fscanf(file, FORMAT_ARG "\n", &memramsz);
-	for(sit = 0; sit < PAGING_MAX_MMSWP; sit++)
-		fscanf(file, FORMAT_ARG, &(memswpsz[sit])); 
+	 * The line is optional: when the second line is a process line
+	 * ([time] [path] [prio]) we keep the defaults and rewind to it.
+	 */
+	{
+		long pos = ftell(file);
+		char line[256];
+		unsigned long v[PAGING_MAX_MMSWP + 1];
 
-       fscanf(file, "\n"); /* Final character */
+		if (fgets(line, sizeof(line), file) != NULL &&
+		    sscanf(line, "%lu %lu %lu %lu %lu",
+			   &v[0], &v[1], &v[2], &v[3], &v[4]) == PAGING_MAX_MMSWP + 1) {
+			memramsz = v[0];
+			for (sit = 0; sit < PAGING_MAX_MMSWP; sit++)
+				memswpsz[sit] = v[sit + 1];
+		} else {
+			printf("No memory size line in %s: use RAM=%lu SWAP0=%lu\n",
+			       path, memramsz, memswpsz[0]);
+			fseek(file, pos, SEEK_SET);
+		}
+	}
 #endif
 #endif
 

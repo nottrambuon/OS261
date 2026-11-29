@@ -33,5 +33,9 @@ int libsyscall (struct pcb_t *caller,
    regs.a2 = a2;
    regs.a3 = a3;
 
-   return _syscall(caller->krnl, caller->pid, syscall_idx, &regs);
+   /* Only the PID crosses the user/kernel boundary, never the PCB */
+   printf("[libsyscall] nr=%u pid=%u\n", syscall_idx, caller->pid);
+   int status = _syscall(caller->krnl, caller->pid, syscall_idx, &regs);
+   printf("[libsyscall] nr=%u status=%d\n", syscall_idx, status);
+   return status;
 }

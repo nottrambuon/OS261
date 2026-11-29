@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <pthread.h>
 
 // Custom VCD writer using stdio (fwrite) to avoid POSIX write() symbol collision with cpu.c
 class SafeVcdFile : public VerilatedVcdFile {
@@ -52,22 +53,37 @@ static uint64_t sim_time = 0;
 /**
  * rtl_dma_init_simulation - Initialize the RTL simulation for DMA
  */
+// The co-processor thread and a CPU issuing the first dma_memcpy may both
+// try to initialize the model: serialize it so it is created exactly once.
+static pthread_mutex_t rtl_init_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int rtl_dma_init_locked(void);
+
 extern "C" int rtl_dma_init_simulation(void) {
+    pthread_mutex_lock(&rtl_init_lock);
+    int rc = rtl_dma_init_locked();
+    pthread_mutex_unlock(&rtl_init_lock);
+    return rc;
+}
+
+static int rtl_dma_init_locked(void) {
     if (top) return 0;
     if (context) return 0;
 
     context = new VerilatedContext;
     const char* args[] = {};
     context->commandArgs(0, args);
-    top = new Vdma_top(context, "dma_top");
+    Vdma_top *model = new Vdma_top(context, "dma_top");
 
     vcd_file = new SafeVcdFile;
     tracer = new VerilatedVcdC(vcd_file);
     context->traceEverOn(true);
-    top->trace(tracer, 99);
+    model->trace(tracer, 99);
     tracer->open("rtl_trace.vcd");
     is_tracing = true;
     sim_time = 0;
+    // Publish the model only once it is fully set up
+    __atomic_store_n(&top, model, __ATOMIC_RELEASE);
 
     printf("Initialized dma_rtl simulation\n");
     return 0;
@@ -167,5 +183,5 @@ extern "C" int dpi_rtl_dma_copy(uint64_t source, uint64_t destination, uint64_t 
  * dpi_rtl_dma_is_available - Check if RTL DMA is available
  */
 extern "C" int dpi_rtl_dma_is_available(void) {
-    return top != nullptr;
+    return __atomic_load_n(&top, __ATOMIC_ACQUIRE) != nullptr;
 }
