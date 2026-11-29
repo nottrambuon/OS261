@@ -6,7 +6,7 @@
  * personal permission to use and modify the Licensed Source Code
  * for the sole purpose of studying while attending the course CO2018.
  *
- * system bus protoype header file
+ * system bus prototype header file
  */
 
 #ifndef SYSTEM_BUS_H
@@ -19,6 +19,9 @@
 extern "C" {
 #endif
 
+// Forward declaration for OS physical memory binding
+struct memphy_struct;
+
 // Maximum number of memory banks supported
 #define MAX_MEMORY_BANKS 8
 
@@ -30,6 +33,9 @@ typedef int memory_bank_t;
 
 // Initialize a memory bank with given size in bytes
 memory_bank_t memory_bank_init(size_t size_bytes);
+
+// Bind OS physical RAM (mram) directly to the system bus
+void sysbus_attach_os_ram(struct memphy_struct *ram);
 
 // Cleanup all memory banks
 void memory_bank_cleanup(void);
@@ -51,6 +57,7 @@ int dpi_bank_write32_legacy(long long offset, int value);
 
 // DPI Callback: Called from RTL when DMA transfer completes
 void dma_done_callback(void);
+
 #ifdef __cplusplus
 }
 #endif
