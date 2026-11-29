@@ -104,12 +104,34 @@ switch (ins.opcode)
 #ifdef MM_PAGING		
 	case KMALLOC:
 		stat = libkmem_malloc(proc, ins.arg_0, ins.arg_1);
+#ifdef IODUMP
+		if (stat == 0)
+			printf("\tPID %d: kmalloc %lu bytes -> kernel region %lu at 0x%lx\n",
+			       proc->pid, (unsigned long)ins.arg_0,
+			       (unsigned long)ins.arg_1,
+			       (unsigned long)proc->regs[ins.arg_1]);
+		else
+			printf("\tPID %d: kmalloc %lu bytes failed\n",
+			       proc->pid, (unsigned long)ins.arg_0);
+#endif
 		break;
 	case COPY_FROM_USER:
 		stat = libkmem_copy_from_user(proc, ins.arg_0, ins.arg_1, ins.arg_2, ins.arg_3);
+#ifdef IODUMP
+		printf("\tPID %d: copy_from_user user %lu -> kernel %lu (off %lu, %lu bytes) %s\n",
+		       proc->pid, (unsigned long)ins.arg_0, (unsigned long)ins.arg_1,
+		       (unsigned long)ins.arg_2, (unsigned long)ins.arg_3,
+		       stat == 0 ? "ok" : "failed");
+#endif
 		break;
 	case COPY_TO_USER:
 		stat = libkmem_copy_to_user(proc, ins.arg_0, ins.arg_1, ins.arg_2, ins.arg_3);
+#ifdef IODUMP
+		printf("\tPID %d: copy_to_user kernel %lu -> user %lu (off %lu, %lu bytes) %s\n",
+		       proc->pid, (unsigned long)ins.arg_0, (unsigned long)ins.arg_1,
+		       (unsigned long)ins.arg_2, (unsigned long)ins.arg_3,
+		       stat == 0 ? "ok" : "failed");
+#endif
 		break;
 	case DMA_MEMCPY:
 		stat = libmem_dma_memcpy(proc, ins.arg_0, ins.arg_1, ins.arg_2, ins.arg_3);
@@ -131,6 +153,10 @@ switch (ins.opcode)
 			break;
 		if (ins.arg_0 < sizeof(proc->regs) / sizeof(proc->regs[0]) &&
 		    proc->kernel_regions[ins.arg_0].rg_start != 0) {
+#ifdef IODUMP
+			printf("\tPID %d: read region %lu denied (kernel region)\n",
+			       proc->pid, (unsigned long)ins.arg_0);
+#endif
 			stat = -1;
 			break;
 		}
@@ -160,6 +186,10 @@ switch (ins.opcode)
 		if (ins.arg_1 >= PAGING_MAX_SYMTBL_SZ ||
 		    (ins.arg_1 < sizeof(proc->regs) / sizeof(proc->regs[0]) &&
 		     proc->kernel_regions[ins.arg_1].rg_start != 0)) {
+#ifdef IODUMP
+			printf("\tPID %d: write to region %lu denied\n",
+			       proc->pid, (unsigned long)ins.arg_1);
+#endif
 			stat = -1;
 			break;
 		}
