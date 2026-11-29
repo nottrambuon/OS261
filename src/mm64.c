@@ -535,6 +535,69 @@ int mm64_translate(struct mm_struct *mm, addr_t va, addr_t *pa) {
     return 0;
 }
 
+/*
+ * mm64_swap_in - page fault handler: bring the swapped page [pgn] of
+ * [caller] back into RAM. If RAM is full, get_frame() first swaps out the
+ * oldest page (FIFO) of the same process. Caller holds mmvm_lock (it
+ * protects the RAM/SWAP free frame lists).
+ * return 0 when the page is present afterwards, -1 otherwise.
+ */
+int mm64_swap_in(struct pcb_t *caller, addr_t pgn) {
+    struct krnl_t *krnl;
+    struct memphy_struct *swp;
+    addr_t pte, swpoff, fpn;
+    int swptyp;
+
+    if (caller == NULL || caller->mm == NULL || caller->krnl == NULL)
+        return -1;
+    krnl = caller->krnl;
+
+    pte = pte_get_entry(caller->mm, pgn, caller);
+    if (PAGING_PAGE_PRESENT(pte))
+        return 0;
+    if (!(pte & PAGING_PTE_SWAPPED_MASK))
+        return -1;                        // never mapped: a real fault
+
+    swptyp = (int)PAGING_PTE_SWPTYP(pte);
+    swpoff = PAGING_PTE_SWP(pte);
+    // Pages are always swapped out to the active swap device
+    swp = ((uint32_t)swptyp == krnl->active_mswp_id) ? krnl->active_mswp : NULL;
+    if (swp == NULL || krnl->mram == NULL)
+        return -1;
+
+    if (get_frame(caller, &fpn) != 0)
+        return -1;
+
+    __swap_cp_page(swp, swpoff, krnl->mram, fpn);
+    MEMPHY_put_freefp(swp, swpoff);
+
+    if (pte_set_fpn(caller->mm, pgn, fpn, caller) != 0) {
+        MEMPHY_put_freefp(krnl->mram, fpn);
+        return -1;
+    }
+    enlist_pgn_node(&caller->mm->fifo_pgn, pgn);
+    return 0;
+}
+
+/*
+ * mm64_translate_user - like mm64_translate() on the process page table,
+ * but a swapped page (-2) is swapped in and the translation retried.
+ */
+int mm64_translate_user(struct pcb_t *caller, addr_t va, addr_t *pa) {
+    int rc;
+
+    if (caller == NULL || caller->mm == NULL)
+        return -1;
+
+    rc = mm64_translate(caller->mm, va, pa);
+    if (rc == -2) {
+        if (mm64_swap_in(caller, va >> PAGING64_ADDR_PT_SHIFT) != 0)
+            return -1;
+        rc = mm64_translate(caller->mm, va, pa);
+    }
+    return rc;
+}
+
 // --------------------------
 // Memory management instance
 // --------------------------

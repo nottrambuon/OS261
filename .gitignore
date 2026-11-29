@@ -12,3 +12,4 @@ syscalltbl.lst
 .idea/
 .DS_Store
 Thumbs.db
+rtl_trace.vcd

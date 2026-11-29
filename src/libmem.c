@@ -716,13 +716,21 @@ static int resolve_copy_range(const struct pcb_t *caller, uint32_t id,
   return 0;
 }
 
-static int copy_ram_address(const struct memphy_struct *ram,
+static int copy_ram_address(struct pcb_t *caller, const struct memphy_struct *ram,
                             addr_t *root, addr_t addr, addr_t *physical)
 {
   struct mm_struct space = { .pgd = root };
   addr_t pa;
+  int rc;
 
-  if (mm64_translate(&space, addr, &pa) != 0 || pa >= ram->maxsz)
+  /* User pages may be in SWAP: take the page fault and swap them in.
+   * Kernel pages (krnl_pgd) are never swapped out. */
+  if (caller->mm != NULL && root == caller->mm->pgd)
+    rc = mm64_translate_user(caller, addr, &pa);
+  else
+    rc = mm64_translate(&space, addr, &pa);
+
+  if (rc != 0 || pa >= (addr_t)ram->maxsz)
     return -1;
 
   *physical = pa;
@@ -770,9 +778,11 @@ static int copy_between_spaces(struct pcb_t *caller, uint32_t source,
 
       addr_t src_phys;
       addr_t dst_phys;
-      if (copy_ram_address(ram, source_root, src, &src_phys) != 0 ||
-          copy_ram_address(ram, destination_root, dst, &dst_phys) != 0)
+      if (copy_ram_address(caller, ram, source_root, src, &src_phys) != 0 ||
+          copy_ram_address(caller, ram, destination_root, dst, &dst_phys) != 0)
         goto unlock;
+      /* One side is always the kernel page table (never swapped), so at
+       * most one page fault per chunk: the other side cannot be evicted */
       if (copy)
         memmove(ram->storage + dst_phys, ram->storage + src_phys, chunk);
       done += chunk;
@@ -823,7 +833,7 @@ static int access_region_byte(struct pcb_t *caller, uint32_t id,
   int status = -1;
   pthread_mutex_lock(&mmvm_lock);
   if (resolve_copy_range(caller, id, offset, 1, kernel, &root, &addr) == 0 &&
-      copy_ram_address(ram, root, addr, &physical) == 0) {
+      copy_ram_address(caller, ram, root, addr, &physical) == 0) {
     if (write)
       status = MEMPHY_write(ram, physical, *byte);
     else

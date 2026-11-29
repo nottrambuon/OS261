@@ -13,6 +13,7 @@
 #include "mm.h"
 #include "syscall.h"
 #include "libmem.h"
+#include "dma.h"
 
 int calc(struct pcb_t *proc)
 {
@@ -76,6 +77,14 @@ int run(struct pcb_t *proc)
 	}
 
 	struct inst_t ins = proc->code->text[proc->pc];
+
+	/* Asynchronous DMA: the CPU keeps running pure computation (CALC)
+	 * while the co-processor copies, but any instruction that may touch
+	 * memory must wait for the completion IRQ. The pc is not advanced,
+	 * so the instruction is retried when the process runs again. */
+	if (ins.opcode != CALC && dma_pending_count(proc) > 0)
+		return RUN_BLOCKED_DMA;
+
 	proc->pc++;
 	int stat = 1;
 switch (ins.opcode)

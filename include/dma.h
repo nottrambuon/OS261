@@ -51,6 +51,13 @@ int dma_enqueue_request(struct pcb_t *caller, uint32_t src_reg,
  */
 int do_dma(struct pcb_t *caller, uint64_t source, uint64_t destination, uint64_t length);
 
+/*
+ * dma_pending_count - number of DMA chunks of [proc] that are queued or
+ * running. The DMA completion IRQ decrements it; the CPU must not let the
+ * process touch memory (or exit) until it drops back to 0.
+ */
+int dma_pending_count(struct pcb_t *proc);
+
 #ifdef __cplusplus
 }
 #endif

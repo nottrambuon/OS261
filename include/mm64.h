@@ -114,6 +114,10 @@ static inline int mm64_region_class(addr_t size) {
  *         -2 : page is swapped out (caller must swap it in, then retry)
  */
 int mm64_translate(struct mm_struct *mm, addr_t va, addr_t *pa);
+/* Page-fault path: swap the page of [caller] back in (caller holds mmvm_lock) */
+int mm64_swap_in(struct pcb_t *caller, addr_t pgn);
+/* mm64_translate on caller->mm, swapping the page in if it is in SWAP */
+int mm64_translate_user(struct pcb_t *caller, addr_t va, addr_t *pa);
 int mm64_map_kernel_range(addr_t *root, addr_t addr,
                           addr_t first_fpn, addr_t page_count);
 // --------------------------

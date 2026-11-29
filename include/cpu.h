@@ -12,6 +12,10 @@ extern "C" {
  * Otherwise, return 1. */
 int run(struct pcb_t * proc);
 
+/* run() result: the instruction was NOT executed (pc unchanged) because
+ * it touches memory while a DMA transfer of the process is in flight */
+#define RUN_BLOCKED_DMA 2
+
 #ifdef __cplusplus
 }
 #endif
