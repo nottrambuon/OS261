@@ -874,7 +874,14 @@ int __write_user_mem(struct pcb_t *caller, int vmaid, int rgid,
 
 int libmem_dma_memcpy(struct pcb_t *caller, uint32_t src, uint32_t dst, uint32_t offset, uint32_t size)
 {
-  return 0;
+  if (caller == NULL)
+    return -1;
+
+  pthread_mutex_lock(&mmvm_lock);
+  int ret = dma_enqueue_request(caller, src, dst, offset, size);
+  pthread_mutex_unlock(&mmvm_lock);
+
+  return ret;
 }
 
 /* ================= TV2: Cleanup & Page Replacement & Free Region ================= */

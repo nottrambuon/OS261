@@ -1,0 +1,11 @@
+0 10
+alloc 256 0
+alloc 256 1
+write 65 0 0
+write 66 0 1
+write 67 0 2
+write 68 0 3
+dma_memcpy 0 1 0 16
+calc
+calc
+read 1 0 2
