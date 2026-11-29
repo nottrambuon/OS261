@@ -294,6 +294,55 @@ int liballoc(struct pcb_t *proc, addr_t size, uint32_t reg_index)
   return val;
 }
 
+/*
+ * libmem_dump_dataseg - print the state of the data segment (vm area 0):
+ * the allocated regions of symrgtbl, sbrk and the free region list.
+ * Used under IODUMP after every alloc/free to show the allocation status.
+ */
+void libmem_dump_dataseg(struct pcb_t *caller)
+{
+  if (caller == NULL || caller->mm == NULL)
+    return;
+
+  pthread_mutex_lock(&mmvm_lock);
+  struct vm_area_struct *vma = get_vma_by_num(caller->mm, 0);
+  if (vma == NULL)
+  {
+    pthread_mutex_unlock(&mmvm_lock);
+    return;
+  }
+
+  printf("\t  data segment PID %d: sbrk=%lu, regions:", caller->pid,
+         (unsigned long)vma->sbrk);
+  int any = 0;
+  for (int i = 0; i < PAGING_MAX_SYMTBL_SZ; i++)
+  {
+    struct vm_rg_struct *rg = &caller->mm->symrgtbl[i];
+    if (rg->rg_start < rg->rg_end)
+    {
+      printf(" r%d=[%lu,%lu)", i, (unsigned long)rg->rg_start,
+             (unsigned long)rg->rg_end);
+      any = 1;
+    }
+  }
+  if (!any)
+    printf(" (none)");
+  printf(", free:");
+  any = 0;
+  for (struct vm_rg_struct *rg = vma->vm_freerg_list; rg != NULL; rg = rg->rg_next)
+  {
+    if (rg->rg_start < rg->rg_end)
+    {
+      printf(" [%lu,%lu)", (unsigned long)rg->rg_start, (unsigned long)rg->rg_end);
+      any = 1;
+    }
+  }
+  if (!any)
+    printf(" (none)");
+  printf("\n");
+  pthread_mutex_unlock(&mmvm_lock);
+}
+
 /* libfree - PAGING-based free a region memory */
 int libfree(struct pcb_t *proc, uint32_t reg_index)
 {

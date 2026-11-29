@@ -20,27 +20,31 @@
  * call address.
  */
 #define __SYSCALL(nr, sym) #nr "-" #sym,
-const char* sys_call_table[] = {
+const char *sys_call_table[] = {
 #include "syscalltbl.lst"
 };
+
 #undef  __SYSCALL
-const int syscall_table_size = sizeof(sys_call_table)/sizeof(char*);
+const int syscall_table_size = sizeof (sys_call_table) / sizeof (char *);
 
-int __sys_ni_syscall(struct krnl_t *krnl, struct sc_regs *regs)
+int
+__sys_ni_syscall (struct krnl_t *krnl, struct sc_regs *regs)
 {
-   /*
-    * DUMMY systemcall
-    */
+  /*
+   * DUMMY systemcall
+   */
 
-   return 0;
+  return 0;
 }
 
 #define __SYSCALL(nr, sym) case nr: return __##sym(krnl,pid,regs);
-int _syscall(struct krnl_t *krnl, uint32_t pid, uint32_t nr, struct sc_regs* regs)
+int
+_syscall (struct krnl_t *krnl, uint32_t pid, uint32_t nr, struct sc_regs *regs)
 {
-	switch (nr) {
-	#include "syscalltbl.lst"
-	default: return __sys_ni_syscall(krnl, regs);
-	}
-};
-
+  switch (nr)
+    {
+#include "syscalltbl.lst"
+    default:
+      return __sys_ni_syscall (krnl, regs);
+    }
+}
